@@ -334,6 +334,13 @@ public partial class SettingsScreen : Screen
         yield return SettingRow.Button("Steam library",
             launched ? "Padfin is running from your Steam library." : $"{SteamOffer.DescribeAction()} to open Padfin from Steam, with Steam Input and the overlay.",
             SteamOffer.DescribeStatus(), launched ? null : () => _ = SteamOffer.StartThroughSteamAsync());
+
+        if (SteamShortcuts.ContainsThisApp())
+        {
+            yield return SettingRow.Button("Fix Steam entry",
+                "Closes Padfin and Steam, writes Padfin's Steam library entry again with its artwork and Steam Input turned on, then reopens Padfin from Steam.",
+                "Fix and restart Steam", () => _ = SteamOffer.FixEntryAndRestartSteamAsync());
+        }
     }
 
     private async Task ClearCacheAsync()

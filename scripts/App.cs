@@ -80,7 +80,7 @@ public partial class App : AppShell
         Jellyfin.I.SessionExpired += () => Callable.From(HandleSessionExpired).CallDeferred();
 
         // "-- --add-to-steam" writes the Steam shortcut and exits, for scripts and installers.
-        if (SteamShortcuts.RunCommandLineAddIfRequested())
+        if (SteamShortcuts.RunCommandLineAddIfRequested() || SteamShortcuts.RunCommandLineFixIfRequested())
         {
             GetTree().Quit();
             return;
