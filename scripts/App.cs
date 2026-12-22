@@ -107,6 +107,14 @@ public partial class App : AppShell
                 _ = Seerr.I.RestoreAsync();
                 _ = Jellyfin.I.LoadPreferencesAsync();
                 ResetTo(new HomeScreen());
+
+                // Developer aid: "-- --tab <id>" opens that tab at startup, "-- --search" the search
+                // page and "-- --start-menu" the start menu, so a page can be recorded unattended.
+                var tab = Array.IndexOf(args, "--tab");
+                if (tab >= 0 && tab + 1 < args.Length) { SwitchTab(args[tab + 1]); }
+                if (Array.IndexOf(args, "--search") >= 0) { Push(new SearchScreen()); }
+                if (Array.IndexOf(args, "--start-menu") >= 0) { OpenStartMenu(); }
+
                 _ = StartupOffersAsync();
             }
             else { ResetTo(new ConnectScreen()); }
