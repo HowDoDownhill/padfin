@@ -114,6 +114,8 @@ public partial class App : AppShell
                 if (tab >= 0 && tab + 1 < args.Length) { SwitchTab(args[tab + 1]); }
                 if (Array.IndexOf(args, "--search") >= 0) { Push(new SearchScreen()); }
                 if (Array.IndexOf(args, "--start-menu") >= 0) { OpenStartMenu(); }
+                // "-- --sidebar" moves focus to the sidebar, so it is recorded at its full width.
+                if (Array.IndexOf(args, "--sidebar") >= 0) { Callable.From(FocusSidebar).CallDeferred(); }
 
                 _ = StartupOffersAsync();
             }
