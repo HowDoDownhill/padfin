@@ -23,7 +23,7 @@ public class JellyfinException : Exception
 public partial class Jellyfin : Node
 {
     public const string ClientName = "Padfin";
-    public const string ClientVersion = "0.1.5";
+    public const string ClientVersion = "0.1.6";
     private const string ItemFields = "Overview,Genres,ChildCount,PrimaryImageAspectRatio,SortName";
 
     public static Jellyfin I { get; private set; }
