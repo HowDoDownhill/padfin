@@ -134,23 +134,14 @@ public partial class PlayerScreen : Screen
         Ui.Fill(_overlay);
         AddChild(_overlay);
 
-        var top = new ColorRect { Color = new Color(0, 0, 0, 0.55f), MouseFilter = MouseFilterEnum.Ignore };
-        top.SetAnchorsAndOffsetsPreset(LayoutPreset.TopWide);
-        top.OffsetBottom = 150;
-        _overlay.AddChild(top);
         var titles = new VBoxContainer();
         _title = Ui.Label(_item?.SeriesName ?? _item?.Name ?? "Padfin", 40);
         _subtitle = Ui.Label(_item is { IsEpisode: true } ? $"{_item.EpisodeCode}  {_item.Name}" : "", 26, variation: "CaptionLabel");
         titles.AddChild(_title);
         titles.AddChild(_subtitle);
-        var titlePad = Ui.Pad(titles, Ui.Margin, 34, Ui.Margin, 0);
-        titlePad.SetAnchorsAndOffsetsPreset(LayoutPreset.TopWide);
-        _overlay.AddChild(titlePad);
-
-        var bottom = new ColorRect { Color = new Color(0, 0, 0, 0.6f), MouseFilter = MouseFilterEnum.Ignore };
-        bottom.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomWide);
-        bottom.OffsetTop = -190;
-        _overlay.AddChild(bottom);
+        var top = Ui.RaisedBar(titles, Ui.Margin - Ui.BarInset, 14, top: true);
+        _overlay.AddChild(top);
+        top.SetAnchorsAndOffsetsPreset(LayoutPreset.TopWide);
 
         var column = new VBoxContainer();
         column.AddThemeConstantOverride("separation", 10);
@@ -171,11 +162,10 @@ public partial class PlayerScreen : Screen
         times.AddChild(Ui.Spacer(expand: true));
         times.AddChild(_remaining);
         column.AddChild(times);
-        var pad = Ui.Pad(column, Ui.Margin, 0, Ui.Margin, 30);
-        pad.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomWide);
-        pad.OffsetTop = -170;
-        pad.MouseFilter = MouseFilterEnum.Ignore;
-        _overlay.AddChild(pad);
+        var bottom = Ui.RaisedBar(column, Ui.Margin - Ui.BarInset, 18, top: false);
+        _overlay.AddChild(bottom);
+        bottom.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomWide);
+        bottom.GrowVertical = GrowDirection.Begin;
 
         // The thumbnail and time that follow the knob while scrubbing.
         var previewColumn = new VBoxContainer();
@@ -203,7 +193,7 @@ public partial class PlayerScreen : Screen
         _stats.SetAnchorsAndOffsetsPreset(LayoutPreset.TopRight);
         _stats.GrowHorizontal = GrowDirection.Begin;
         _stats.OffsetRight = -Ui.Margin;
-        _stats.OffsetTop = 40;
+        _stats.OffsetTop = 150;
         AddChild(_stats);
 
         _promptButton = Ui.Hint(Actions.Accept, "Skip Intro", 28);
