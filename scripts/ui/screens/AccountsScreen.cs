@@ -66,8 +66,7 @@ public partial class AccountsScreen : Screen
         // The person who used Padfin last is first in reach.
         foreach (var child in _list.GetChildren())
         {
-            if (child is Button button && button.GetMeta("server").AsString() == Config.I.Server
-                && button.GetMeta("user").AsString() == Config.I.UserId)
+            if (child is Button button && button.GetMeta("user").AsString() == Config.I.UserId)
             {
                 button.GrabFocus();
                 return;
@@ -121,7 +120,7 @@ public partial class AccountsScreen : Screen
         var sure = await App.I.ConfirmHoldAsync($"Remove {name}?",
             "This account will need to sign in again to use Padfin on this device.", "Hold to remove");
         if (!sure || !IsInstanceValid(this)) { return; }
-        if (Config.I.Server == server && Config.I.UserId == user && Config.I.HasSession) { Jellyfin.I.SignOut(); }
+        if (Config.I.UserId == user && Config.I.HasSession) { Jellyfin.I.SignOut(); }
         else { Config.I.RemoveAccount(server, user); }
         Fill();
         FocusDefault();

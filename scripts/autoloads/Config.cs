@@ -157,7 +157,9 @@ public partial class Config : Node
         public string SeerrUser { get; set; } = "";
         public string SeerrSecret { get; set; } = "";
 
-        public bool Is(string server, string userId) => Server == server && UserId == userId;
+        // Jellyfin gives every user a random id, so the id alone names the account. One server
+        // reached under two addresses, at home and away, then stays a single entry.
+        public bool Is(string server, string userId) => UserId == userId;
     }
 
     /// <summary>Show the list of accounts at startup when more than one is saved.</summary>
