@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using Godot;
 
 namespace Padfin;
@@ -138,6 +141,93 @@ public partial class Config : Node
     }
 
     public bool HasSession => Server != "" && Token != "" && UserId != "";
+
+    // ---- Saved accounts ----
+
+    /// <summary>One remembered sign-in, with the Seerr connection that belongs to the same person.</summary>
+    public class Account
+    {
+        public string Server { get; set; } = "";
+        public string ServerName { get; set; } = "";
+        public string Token { get; set; } = "";
+        public string UserId { get; set; } = "";
+        public string UserName { get; set; } = "";
+        public string SeerrUrl { get; set; } = "";
+        public string SeerrAuth { get; set; } = "";
+        public string SeerrUser { get; set; } = "";
+        public string SeerrSecret { get; set; } = "";
+
+        public bool Is(string server, string userId) => Server == server && UserId == userId;
+    }
+
+    /// <summary>Show the list of accounts at startup when more than one is saved.</summary>
+    public bool AskWhoAtStart { get => GetBool("accounts", "ask_at_start", true); set => SetBool("accounts", "ask_at_start", value); }
+
+    /// <summary>"builtin" for Padfin's own on-screen keyboard, "device" for the one Steam shows.</summary>
+    public string Keyboard { get => Get("ui", "keyboard", "builtin"); set => Set("ui", "keyboard", value); }
+
+    /// <summary>Every sign-in remembered on this device. Tokens are stored in plain text, like the active one.</summary>
+    public List<Account> Accounts
+    {
+        get
+        {
+            try { return JsonSerializer.Deserialize<List<Account>>(Get("accounts", "list", "[]")) ?? new List<Account>(); }
+            catch (JsonException) { return new List<Account>(); }
+        }
+        private set => Set("accounts", "list", JsonSerializer.Serialize(value));
+    }
+
+    /// <summary>Writes the active sign-in and its Seerr connection into the saved list.</summary>
+    public void SaveCurrentAccount()
+    {
+        if (!HasSession) { return; }
+        var list = Accounts;
+        var account = list.FirstOrDefault(a => a.Is(Server, UserId));
+        if (account == null)
+        {
+            account = new Account();
+            list.Add(account);
+        }
+        account.Server = Server;
+        account.ServerName = ServerName;
+        account.Token = Token;
+        account.UserId = UserId;
+        account.UserName = UserName;
+        account.SeerrUrl = SeerrUrl;
+        account.SeerrAuth = SeerrAuth;
+        account.SeerrUser = SeerrUser;
+        account.SeerrSecret = SeerrSecret;
+        Accounts = list;
+    }
+
+    /// <summary>Makes a saved account the active sign-in.</summary>
+    public void ActivateAccount(Account account)
+    {
+        Server = account.Server;
+        ServerName = account.ServerName;
+        Token = account.Token;
+        UserId = account.UserId;
+        UserName = account.UserName;
+        SeerrUrl = account.SeerrUrl;
+        SeerrAuth = account.SeerrAuth == "" ? Seerr.AuthJellyfin : account.SeerrAuth;
+        SeerrUser = account.SeerrUser;
+        SeerrSecret = account.SeerrSecret;
+    }
+
+    public void RemoveAccount(string server, string userId)
+    {
+        var list = Accounts;
+        if (list.RemoveAll(a => a.Is(server, userId)) > 0) { Accounts = list; }
+    }
+
+    /// <summary>Clears the active sign-in and its Seerr details. The saved list keeps its copy.</summary>
+    public void DetachSession()
+    {
+        ClearSession();
+        SeerrUrl = "";
+        SeerrUser = "";
+        SeerrSecret = "";
+    }
 
     public override void _EnterTree()
     {

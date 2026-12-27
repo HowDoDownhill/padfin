@@ -12,7 +12,9 @@ public partial class ConnectScreen : Screen
     private Button _manual;
     private bool _busy;
 
-    public override IEnumerable<(string, string)> Hints => new[] { (Actions.Accept, "Select"), (Actions.X, "Search Again"), (Actions.Start, "Exit") };
+    public override IEnumerable<(string, string)> Hints => Config.I.Accounts.Count > 0
+        ? new[] { (Actions.Accept, "Select"), (Actions.X, "Search Again"), (Actions.Back, "Accounts"), (Actions.Start, "Exit") }
+        : new[] { (Actions.Accept, "Select"), (Actions.X, "Search Again"), (Actions.Start, "Exit") };
 
     public override bool ShowTopBar => false;
 
@@ -129,5 +131,10 @@ public partial class ConnectScreen : Screen
         return false;
     }
 
-    public override bool OnBack() => true;
+    /// <summary>B returns to the saved accounts when there are any.</summary>
+    public override bool OnBack()
+    {
+        if (Config.I.Accounts.Count > 0) { App.I.ResetTo(new AccountsScreen()); }
+        return true;
+    }
 }

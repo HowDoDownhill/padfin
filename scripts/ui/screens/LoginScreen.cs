@@ -96,7 +96,7 @@ public partial class LoginScreen : Screen
         {
             await Jellyfin.I.LoginAsync(_username, _password);
             _closed = true;
-            App.I.ResetTo(new HomeScreen());
+            App.I.EnterHome();
         }
         catch (JellyfinException e) { App.I.Toast(e.Message); }
         finally { _busy = false; }
@@ -124,7 +124,7 @@ public partial class LoginScreen : Screen
                 await Jellyfin.I.QuickConnectFinishAsync(request.Secret);
                 if (_closed) { return; }
                 _closed = true;
-                App.I.ResetTo(new HomeScreen());
+                App.I.EnterHome();
                 return;
             }
         }

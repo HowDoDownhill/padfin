@@ -305,7 +305,11 @@ public partial class SettingsScreen : Screen
         return new List<SettingRow>
         {
             SettingRow.Button("Server", config.Server, config.ServerName, null),
-            SettingRow.Button("Signed in as", "Sign out to change user or server.", config.UserName, () => _ = SignOutAsync()),
+            SettingRow.Button("Signed in as", "Choose to sign out. This removes the account from this device.", config.UserName, () => _ = SignOutAsync()),
+            SettingRow.Button("Accounts", "Switch to another saved account, or add one. Each account keeps its own sign-in and Seerr connection.",
+                config.Accounts.Count == 1 ? "1 saved" : $"{config.Accounts.Count} saved", () => App.I.ResetTo(new AccountsScreen())),
+            Toggle("Ask who's watching", "Shows the saved accounts when Padfin starts, if there is more than one.",
+                config.AskWhoAtStart, v => config.AskWhoAtStart = v),
             SettingRow.Button("Quick Connect", "Signs in another device as you. Enter the code that device is showing.", "Enter a code", () => _ = QuickConnectAsync()),
             SettingRow.Button("Seerr", seerr.Connected ? "Choose to disconnect from Seerr." : "Choose to connect to a Seerr server for requests.",
                 seerr.Connected ? $"Connected as {seerr.User.Name}" : "Not connected", () => _ = SeerrAsync()),
@@ -315,7 +319,17 @@ public partial class SettingsScreen : Screen
     private List<SettingRow> SystemRows()
     {
         var megabytes = ImageCache.I.DiskBytes() / 1_048_576.0;
-        return new List<SettingRow>
+        var rows = new List<SettingRow>();
+        if (DeviceKeyboard.Available)
+        {
+            rows.Add(Pick("Keyboard", "Padfin's own on-screen keyboard, or the one Steam shows on this device.",
+                new[] { ("Padfin", "builtin"), ("Steam", "device") }, Config.I.Keyboard, v =>
+                {
+                    Config.I.Keyboard = v;
+                    DeviceKeyboard.Preferred = v == "device";
+                }));
+        }
+        rows.AddRange(new List<SettingRow>
         {
             SettingRow.Button("Artwork cache", "Posters and backdrops saved on this device. Clearing frees the space, and artwork downloads again as you browse.",
                 $"{megabytes:0} MB", () => _ = ClearCacheAsync()),
@@ -323,7 +337,8 @@ public partial class SettingsScreen : Screen
             Toggle("Test builds", "Offers early builds as updates, before they become full releases. They get new features first and less testing.",
                 Config.I.PreReleaseBuilds, v => Config.I.PreReleaseBuilds = v),
             SettingRow.Button("Exit Padfin", "", "", () => _ = App.I.QuitAsync()),
-        }.Concat(SteamRows()).ToList();
+        });
+        return rows.Concat(SteamRows()).ToList();
     }
 
     /// <summary>The Steam library row, on desktop builds where adding a shortcut is possible.</summary>
@@ -368,7 +383,7 @@ public partial class SettingsScreen : Screen
             "You will need to sign in again to use Padfin on this device.", "Hold to sign out");
         if (!sure) { return; }
         Jellyfin.I.SignOut();
-        App.I.ResetTo(new ConnectScreen());
+        App.I.ShowSignedOut();
     }
 
     private async Task SeerrAsync()

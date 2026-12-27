@@ -138,17 +138,26 @@ public partial class Seerr : Node
             Config.I.SeerrAuth = auth;
             Config.I.SeerrUser = username ?? "";
             Config.I.SeerrSecret = secret ?? "";
+            Config.I.SaveCurrentAccount();
         }
     }
 
     public void Disconnect()
     {
-        User = null;
-        _server = "";
-        _apiKey = null;
+        Forget();
         Config.I.SeerrUrl = "";
         Config.I.SeerrUser = "";
         Config.I.SeerrSecret = "";
+        Config.I.SaveCurrentAccount();
+    }
+
+    /// <summary>Drops the connection from memory and leaves the saved details alone.</summary>
+    public void Forget()
+    {
+        User = null;
+        _server = "";
+        _apiKey = null;
+        _restore = Task.CompletedTask;
     }
 
     // ---- Titles ----

@@ -172,8 +172,33 @@ public partial class Jellyfin : Node
         if (Token != "") { _ = SafeFire(() => Post("/Sessions/Logout", null)); }
         Token = "";
         UserId = "";
+        Config.I.RemoveAccount(Server, Config.I.UserId);
         Config.I.ClearSession();
         Seerr.I.Disconnect(); // The Seerr sign-in belongs to this person, so it goes with them.
+    }
+
+    /// <summary>
+    /// Sets the active sign-in aside without ending it on the server, so another account can sign
+    /// in. The saved list keeps it. The token leaves memory first, so it is never sent to another server.
+    /// </summary>
+    public void Detach()
+    {
+        Config.I.SaveCurrentAccount();
+        UserPreferences = null;
+        Token = "";
+        UserId = "";
+        Seerr.I.Forget();
+        Config.I.DetachSession();
+    }
+
+    /// <summary>Makes a saved account the active one. The caller checks the session afterwards.</summary>
+    public void SwitchTo(Config.Account account)
+    {
+        Detach();
+        Config.I.ActivateAccount(account);
+        Server = account.Server;
+        Token = account.Token;
+        UserId = account.UserId;
     }
 
     private void ApplySession(AuthResult result)
@@ -184,6 +209,7 @@ public partial class Jellyfin : Node
         Config.I.Token = Token;
         Config.I.UserId = UserId;
         Config.I.UserName = result.User.Name ?? "";
+        Config.I.SaveCurrentAccount();
     }
 
     // ---- Library ----

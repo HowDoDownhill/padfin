@@ -48,6 +48,7 @@ public partial class App : AppShell
             ("Search", () => { if (Current is not SearchScreen) { Push(new SearchScreen()); } }),
             ("Settings", () => SwitchTab("settings")),
             ("Toggle Fullscreen", ToggleFullscreen),
+            ("Switch User", () => { if (Current is not AccountsScreen) { ResetTo(new AccountsScreen()); } }),
             ("Sign Out", () => _ = SettingsScreen.SignOutAsync()),
             ("Exit Padfin", () => _ = QuitAsync()),
         }),
@@ -76,6 +77,7 @@ public partial class App : AppShell
     {
         UiSounds.Enabled = Config.I.UiSounds;
         ClockFormat = Config.I.Clock;
+        DeviceKeyboard.Preferred = Config.I.Keyboard == "device";
         SteamShortcuts.Configure("Padfin", "padfin");
         Jellyfin.I.SessionExpired += () => Callable.From(HandleSessionExpired).CallDeferred();
 
@@ -94,9 +96,12 @@ public partial class App : AppShell
             return;
         }
 
-        if (!Config.I.HasSession)
+        // A sign-in from before accounts were saved joins the list here.
+        Config.I.SaveCurrentAccount();
+        var accounts = Config.I.Accounts.Count;
+        if (!Config.I.HasSession || (accounts > 1 && Config.I.AskWhoAtStart))
         {
-            ResetTo(new ConnectScreen());
+            ShowSignedOut();
             _ = StartupOffersAsync();
             return;
         }
@@ -104,9 +109,7 @@ public partial class App : AppShell
         {
             if (await Jellyfin.I.ValidateSessionAsync())
             {
-                _ = Seerr.I.RestoreAsync();
-                _ = Jellyfin.I.LoadPreferencesAsync();
-                ResetTo(new HomeScreen());
+                EnterHome();
 
                 // Developer aid: "-- --tab <id>" opens that tab at startup, "-- --search" the search
                 // page and "-- --start-menu" the start menu, so a page can be recorded unattended.
@@ -119,11 +122,11 @@ public partial class App : AppShell
 
                 _ = StartupOffersAsync();
             }
-            else { ResetTo(new ConnectScreen()); }
+            else { ShowSignedOut(); }
         }
         catch (JellyfinException e)
         {
-            if (Current == null) { ResetTo(new ConnectScreen()); }
+            if (Current == null) { ShowSignedOut(); }
             Toast(e.Message);
         }
     }
@@ -138,7 +141,22 @@ public partial class App : AppShell
     private void HandleSessionExpired()
     {
         Jellyfin.I.SignOut();
-        if (Current is not ConnectScreen and not LoginScreen) { ResetTo(new ConnectScreen()); }
+        if (Current is not ConnectScreen and not LoginScreen) { ShowSignedOut(); }
+    }
+
+    /// <summary>Opens Home for the account that just became active.</summary>
+    public void EnterHome()
+    {
+        _ = Seerr.I.RestoreAsync();
+        _ = Jellyfin.I.LoadPreferencesAsync(true);
+        ResetTo(new HomeScreen());
+    }
+
+    /// <summary>With nobody signed in: the saved accounts when there are any, otherwise the server list.</summary>
+    public void ShowSignedOut()
+    {
+        if (Config.I.Accounts.Count > 0) { ResetTo(new AccountsScreen()); }
+        else { ResetTo(new ConnectScreen()); }
     }
 
     // ---- Navigation ----
