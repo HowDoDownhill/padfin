@@ -14,6 +14,8 @@ namespace Padfin;
 public partial class ImageCache : Node
 {
     private const int MemoryLimit = 300;
+    // A full backdrop takes about 8 MB, far more than a poster, so the total size has a limit too.
+    private const long MemoryByteLimit = 512L * 1_048_576;
 
     public static ImageCache I { get; private set; }
 
@@ -22,6 +24,7 @@ public partial class ImageCache : Node
     private readonly Dictionary<string, Task<ImageTexture>> _pending = new();
     private readonly SemaphoreSlim _downloads = new(6);
     private string _dir;
+    private long _memoryBytes;
 
     public override void _EnterTree()
     {
@@ -42,6 +45,7 @@ public partial class ImageCache : Node
     {
         _memory.Clear();
         _order.Clear();
+        _memoryBytes = 0;
         foreach (var file in Directory.EnumerateFiles(_dir))
         {
             try { File.Delete(file); } catch (IOException) { }
@@ -80,14 +84,18 @@ public partial class ImageCache : Node
         if (texture != null)
         {
             _memory[url] = _order.AddFirst((url, texture));
-            while (_order.Count > MemoryLimit)
+            _memoryBytes += BytesOf(texture);
+            while (_order.Count > MemoryLimit || (_memoryBytes > MemoryByteLimit && _order.Count > 1))
             {
+                _memoryBytes -= BytesOf(_order.Last.Value.Texture);
                 _memory.Remove(_order.Last.Value.Url);
                 _order.RemoveLast();
             }
         }
         return texture;
     }
+
+    private static long BytesOf(ImageTexture texture) => 4L * texture.GetWidth() * texture.GetHeight();
 
     /// <summary>
     /// Loads an image without keeping it in memory or on disk. For large sheets such as scrubbing

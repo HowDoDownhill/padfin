@@ -39,6 +39,8 @@ public partial class Config : Node
     public string AppStyle { get => Get("ui", "style", "Glass"); set => Set("ui", "style", value); }
     public string AppTheme { get => Get("ui", "theme", Palettes.DefaultName); set => Set("ui", "theme", value); }
     public string AppBackground { get => Get("ui", "background", "Flow"); set => Set("ui", "background", value); }
+    /// <summary>The picture file for the Wallpaper background. Empty until one is picked.</summary>
+    public string Wallpaper { get => Get("ui", "wallpaper", ""); set => Set("ui", "wallpaper", value); }
     public string InterfaceSize { get => Get("ui", "interface_size", "Auto"); set => Set("ui", "interface_size", value); }
     public bool UiSounds { get => Get("ui", "sounds", "true") == "true"; set => Set("ui", "sounds", value ? "true" : "false"); }
 

@@ -104,6 +104,7 @@ public partial class DetailsScreen : Screen
             var item = await Jellyfin.I.ItemAsync(_item.Id);
             if (!IsInstanceValid(this) || item == null) { return; }
             _item = item;
+            if (App.I.Current == this) { Artwork.Show(Jellyfin.I.BackdropUrl(_item)); }
 
             if (_item.Type == "Series")
             {
@@ -151,7 +152,8 @@ public partial class DetailsScreen : Screen
         if (!IsInstanceValid(this)) { return; }
         _poster.Texture = poster;
         if (_item.IsEpisode) { _poster.CustomMinimumSize = new Vector2(560, 315); }
-        if (!Config.I.Backdrops) { return; }
+        // The Artwork background already shows the same picture behind the page.
+        if (!Config.I.Backdrops || ArtBackground.Showing) { return; }
         var backdrop = await ImageCache.I.GetAsync(api.BackdropUrl(_item));
         if (IsInstanceValid(this)) { _backdrop.Texture = backdrop; }
     }
@@ -252,7 +254,7 @@ public partial class DetailsScreen : Screen
             HorizontalScrollMode = ScrollContainer.ScrollMode.ShowNever,
             VerticalScrollMode = ScrollContainer.ScrollMode.Disabled,
         };
-        var seasons = Ui.Pad(_seasonBar, Ui.Margin, 6, Ui.Margin, 6);
+        var seasons = Ui.Pad(_seasonBar, Ui.Margin, Ui.SelectionRoom, Ui.Margin, Ui.SelectionRoom);
         scroll.AddChild(seasons);
         FocusScroller.KeepVisible(scroll, seasons, Ui.Margin, vertical: false);
         _below.AddChild(scroll);

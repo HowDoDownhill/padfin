@@ -59,11 +59,16 @@ public partial class App : AppShell
     protected override void ApplyAppearance()
     {
         var config = Config.I;
+        ArtBackground.WallpaperPath = config.Wallpaper;
         Appearance.Apply(config.AppStyle, config.AppBackground, config.AppTheme);
     }
 
     /// <summary>Applies the style, palette and background saved in settings.</summary>
-    public void ApplySavedAppearance() => ApplyAppearance();
+    public void ApplySavedAppearance()
+    {
+        ApplyAppearance();
+        Artwork.Refresh();
+    }
 
     protected override string InterfaceSize => Config.I.InterfaceSize;
 

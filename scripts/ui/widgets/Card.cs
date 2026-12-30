@@ -33,6 +33,7 @@ public partial class Card : FishUI.Card
         var badge = data == null ? null : data.Played ? "✓" : data.UnplayedItemCount is > 0 ? data.UnplayedItemCount.ToString() : null;
         var url = shape == CardShape.Poster ? Jellyfin.I.PosterUrl(item) : Jellyfin.I.LandscapeUrl(item);
         Build(title, subtitle, shape, width, url, progress, badge, deferImage);
+        FocusEntered += () => Artwork.Show(Jellyfin.I.BackdropUrl(Item));
     }
 
     /// <summary>A title from Seerr. The badge shows whether it is in the library or already requested.</summary>
@@ -48,6 +49,7 @@ public partial class Card : FishUI.Card
         };
         subtitle ??= $"{(item.IsMovie ? "Movie" : "TV")} · {item.Year}".Trim(' ', '·');
         Build(item.DisplayTitle, subtitle, CardShape.Poster, width, Seerr.I.PosterUrl(item), 0, badge, false);
+        FocusEntered += () => Artwork.Show(Seerr.I.BackdropUrl(Discovered));
     }
 
     private void Build(string title, string subtitle, CardShape shape, int width, string url, double progress, string badge, bool deferImage)

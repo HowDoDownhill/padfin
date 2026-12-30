@@ -18,6 +18,7 @@ public partial class AccountsScreen : Screen
 
     public override void OnEnter()
     {
+        Artwork.Show(null); // The last account's titles stay out of sight here.
         var center = new CenterContainer();
         Ui.Fill(center);
         AddChild(center);

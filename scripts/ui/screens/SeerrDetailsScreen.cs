@@ -52,6 +52,7 @@ public partial class SeerrDetailsScreen : Screen
         AddChild(pad);
 
         BuildInfo();
+        Artwork.Show(Seerr.I.BackdropUrl(_item));
         LoadArt();
         _ = LoadAsync();
     }
@@ -66,7 +67,8 @@ public partial class SeerrDetailsScreen : Screen
         var poster = await ImageCache.I.GetAsync(Seerr.I.PosterUrl(_item));
         if (!IsInstanceValid(this)) { return; }
         _poster.Texture = poster;
-        if (!Config.I.Backdrops) { return; }
+        // The Artwork background already shows the same picture behind the page.
+        if (!Config.I.Backdrops || ArtBackground.Showing) { return; }
         var backdrop = await ImageCache.I.GetAsync(Seerr.I.BackdropUrl(_item));
         if (IsInstanceValid(this)) { _backdrop.Texture = backdrop; }
     }

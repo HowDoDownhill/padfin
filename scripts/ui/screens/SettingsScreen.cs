@@ -271,13 +271,28 @@ public partial class SettingsScreen : Screen
             App.I.RefreshChrome();
             MarkSection();
         }
-        return new List<SettingRow>
+        var rows = new List<SettingRow>
         {
             Pick("Style", "Glass has animated backgrounds and frosted panels. Simple uses flat colours and is easier on handhelds.",
                 Appearance.Styles.Select(s => (s, s)).ToList(), config.AppStyle, v => { config.AppStyle = v; Restyle(); }),
             Pick("Theme", "The colour palette.", Palettes.Names.Select(n => (n, n)).ToList(), config.AppTheme, v => { config.AppTheme = v; Restyle(); }),
-            Pick("Background", "The animated background under the Glass style.",
-                Palettes.Backgrounds.Select(b => (b, b)).ToList(), config.AppBackground, v => { config.AppBackground = v; Restyle(); }),
+            Pick("Background", "The background under the Glass style.",
+                Palettes.Backgrounds.Append(Palettes.Artwork).Append(Palettes.Wallpaper).Select(b => (b, b)).ToList(), config.AppBackground, v =>
+                {
+                    var rowChanges = (v == Palettes.Wallpaper) != (config.AppBackground == Palettes.Wallpaper);
+                    config.AppBackground = v;
+                    Restyle();
+                    // The wallpaper's own row comes and goes with it, once this row is done with the press.
+                    if (rowChanges) { Callable.From(Rebuild).CallDeferred(); }
+                }),
+        };
+        if (config.AppBackground == Palettes.Wallpaper)
+        {
+            var name = config.Wallpaper == "" ? "None" : System.IO.Path.GetFileName(config.Wallpaper);
+            rows.Add(SettingRow.Button("Wallpaper", "", name, PickWallpaper));
+        }
+        rows.AddRange(new[]
+        {
             Pick("Interface size", "Makes everything larger or smaller. Auto picks a larger size on handheld screens.",
                 new[] { "Auto", "85%", "100%", "115%", "130%", "150%" }.Select(s => (s, s)).ToList(), config.InterfaceSize, v =>
                 {
@@ -295,7 +310,17 @@ public partial class SettingsScreen : Screen
             {
                 if (v != App.IsFullscreen) { App.I.ToggleFullscreen(); }
             }),
-        };
+        });
+        return rows;
+    }
+
+    private async void PickWallpaper()
+    {
+        var picture = await App.I.PickPictureAsync("Choose a Wallpaper", Config.I.Wallpaper);
+        if (picture == null) { return; }
+        Config.I.Wallpaper = picture;
+        ArtBackground.WallpaperPath = picture;
+        if (IsInstanceValid(this)) { Rebuild(); }
     }
 
     private List<SettingRow> AccountRows()
