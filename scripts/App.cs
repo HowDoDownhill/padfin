@@ -139,6 +139,7 @@ public partial class App : AppShell
     /// <summary>The questions asked at startup, one at a time: an update first, then adding Padfin to Steam.</summary>
     private static async Task StartupOffersAsync()
     {
+        if (Updater.I.TakeFailedUpdate()) { I.Toast("The last update could not be installed. The previous version is still in place."); }
         if (await UpdateFlow.CheckAndOfferAsync(false)) { return; }
         await SteamOffer.OfferIfUsefulAsync(Config.I.OfferSteamLaunch, () => Config.I.OfferSteamLaunch = false);
     }

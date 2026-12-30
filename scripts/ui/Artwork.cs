@@ -33,7 +33,7 @@ public static class Artwork
         }
         await Task.Delay(SettleMilliseconds);
         if (request != _request) { return; }
-        var picture = await ImageCache.I.GetAsync(_url);
+        var picture = await ImageCache.I.GetPatientlyAsync(_url, () => request == _request);
         // Another title may have been selected while this one loaded.
         if (request == _request && ArtBackground.Showing) { ArtBackground.Display(picture); }
     }

@@ -15,6 +15,11 @@ public partial class PlayerScreen : Screen
     private const double ScrubCommitSeconds = 0.8;
     private const double UpNextSeconds = 20;
     private const int MaxThumbnailSheets = 4;
+    // A stream that ends with more than this left to play has broken off.
+    private const double EarlyEndSeconds = 30;
+    private const int ReconnectWaitMilliseconds = 3000;
+    private const int ReconnectMinutes = 10;
+    private const int MaxFailedOpens = 20;
     /// <summary>mpv sub-pos that keeps subtitles above the control bar. 100 is the bottom of the picture.</summary>
     private const int SubtitlePositionAboveControls = 76;
 
@@ -48,6 +53,14 @@ public partial class PlayerScreen : Screen
     private string _playSessionId;
     private bool _transcoding;
     private bool _triedTranscode;
+    private bool _tracksChosen;
+
+    // A stream that broke off. The position to pick up from is set while Padfin is reconnecting.
+    private double? _resumeAt;
+    private double? _resumedAt;
+    private DateTime _reconnectUntil;
+    private int _failedOpens;
+    private int _fruitlessResumes;
     private MediaSource _source;
     private List<MediaStream> _externalSubtitles = new();
     private int? _audioIndex;
@@ -250,7 +263,7 @@ public partial class PlayerScreen : Screen
         {
             var api = Jellyfin.I;
             _loaded = false;
-            _status.Text = "Loading…";
+            _status.Text = _resumeAt == null ? "Loading…" : "Reconnecting…";
             var info = await api.PlaybackInfoAsync(_item.Id, forceTranscode, _versionId);
             if (_closing) { return false; }
             var source = info?.MediaSources?.FirstOrDefault(s => s.Id == _versionId) ?? info?.MediaSources?.FirstOrDefault();
@@ -273,8 +286,12 @@ public partial class PlayerScreen : Screen
             _externalSubtitles = direct
                 ? source.MediaStreams.Where(s => s.Type == "Subtitle" && s.IsExternal && s.IsTextSubtitleStream).ToList()
                 : new List<MediaStream>();
-            _audioIndex = source.DefaultAudioStreamIndex;
-            _subtitleIndex = source.DefaultSubtitleStreamIndex ?? -1;
+            // Tracks picked by hand stay picked when the stream starts again.
+            if (!_tracksChosen)
+            {
+                _audioIndex = source.DefaultAudioStreamIndex;
+                _subtitleIndex = source.DefaultSubtitleStreamIndex ?? -1;
+            }
 
             var url = direct ? api.DirectStreamUrl(_item.Id, source.Id, _playSessionId) : api.Server + source.TranscodingUrl;
             var (audio, subtitle) = direct ? ServerTracks() : ("auto", "auto");
@@ -283,9 +300,60 @@ public partial class PlayerScreen : Screen
         }
         catch (JellyfinException e)
         {
-            Fail(e.Message);
+            if (e.IsTemporary && _resumeAt != null) { _ = ReconnectAsync(); }
+            else { Fail(e.Message); }
             return false;
         }
+    }
+
+    // ---- Reconnecting ----
+
+    /// <summary>
+    /// True when a stream that was playing stopped well before the end of the title: the connection
+    /// dropped. A file that keeps stopping at the same place is damaged, and is let go.
+    /// </summary>
+    private bool BrokeOff(bool error)
+    {
+        if (_item == null) { return false; }
+        if (!_loaded) { return _resumeAt != null && ++_failedOpens <= MaxFailedOpens; }
+        if (!error && (_duration <= 0 || _duration - _position < EarlyEndSeconds)) { return false; }
+        _fruitlessResumes = _resumedAt != null && _position < _resumedAt + 5 ? _fruitlessResumes + 1 : 0;
+        return _fruitlessResumes < 2;
+    }
+
+    /// <summary>Waits for the server to answer, then starts the stream again where it broke off. B still leaves.</summary>
+    private async Task ReconnectAsync()
+    {
+        if (_resumeAt == null)
+        {
+            _resumeAt = _position;
+            _reconnectUntil = DateTime.UtcNow.AddMinutes(ReconnectMinutes);
+            GD.Print($"The stream stopped at {_position:0} of {_duration:0} seconds. Reconnecting.");
+        }
+        _loaded = false;
+        _scrubTo = null;
+        _preview.Visible = false;
+        _prompt.Visible = false;
+        _activeSegment = null;
+        _upNext = false;
+        _status.Text = "Reconnecting…";
+        SetOverlayVisible(true);
+
+        var oldSession = _transcoding ? _playSessionId : null;
+        do
+        {
+            await Task.Delay(ReconnectWaitMilliseconds);
+            if (_closing) { return; }
+            if (DateTime.UtcNow > _reconnectUntil)
+            {
+                Fail("Could not reach the server.");
+                return;
+            }
+        }
+        while (!await Jellyfin.I.IsReachableAsync());
+        if (_closing) { return; }
+        if (oldSession != null) { _ = Jellyfin.I.StopEncodingAsync(oldSession).ContinueWith(_ => { }); }
+        await StartStreamAsync(_resumeAt.Value, _transcoding);
     }
 
     /// <summary>Chapters and scrubbing thumbnails come with the title's full details.</summary>
@@ -325,10 +393,16 @@ public partial class PlayerScreen : Screen
     {
         _loaded = true;
         _status.Text = "";
+        if (_resumeAt != null)
+        {
+            _resumedAt = _resumeAt;
+            _resumeAt = null;
+            _failedOpens = 0;
+        }
         foreach (var stream in _externalSubtitles)
         {
             _mpv.AddSubtitle(Jellyfin.I.ExternalSubtitleUrl(_item.Id, _mediaSourceId, stream), stream.DisplayTitle ?? stream.Title, stream.Language,
-                select: stream.Index == _source?.DefaultSubtitleStreamIndex);
+                select: stream.Index == _subtitleIndex);
         }
         ShowOverlay();
         if (_item != null) { _ = Report(Jellyfin.I.ReportStartAsync, null); }
@@ -336,14 +410,14 @@ public partial class PlayerScreen : Screen
     }
 
     /// <summary>
-    /// The audio and subtitle tracks the server chose from the user's preferences, the way the web
-    /// client gets them, as mpv track numbers. mpv numbers tracks per kind in file order.
+    /// The audio and subtitle tracks to start with, as mpv track numbers: the ones picked by hand, or
+    /// the server's choice from the user's preferences, the way the web client gets them. mpv numbers tracks per kind in file order.
     /// A subtitle that lives outside the file is selected later, when it is added.
     /// </summary>
     private (string Audio, string Subtitle) ServerTracks()
     {
-        var audioAt = EmbeddedStreams("Audio").FindIndex(s => s.Index == _source.DefaultAudioStreamIndex);
-        var subtitleAt = EmbeddedStreams("Subtitle").FindIndex(s => s.Index == _source.DefaultSubtitleStreamIndex);
+        var audioAt = EmbeddedStreams("Audio").FindIndex(s => s.Index == _audioIndex);
+        var subtitleAt = EmbeddedStreams("Subtitle").FindIndex(s => s.Index == _subtitleIndex);
         return (audioAt >= 0 ? (audioAt + 1).ToString() : "auto", subtitleAt >= 0 ? (subtitleAt + 1).ToString() : "no");
     }
 
@@ -353,6 +427,11 @@ public partial class PlayerScreen : Screen
     private void OnEnded(bool error)
     {
         if (_closing) { return; }
+        if (BrokeOff(error))
+        {
+            _ = ReconnectAsync();
+            return;
+        }
         if (error)
         {
             // A file mpv cannot open as it is gets one more try as a stream the server converts.
@@ -694,6 +773,7 @@ public partial class PlayerScreen : Screen
         if (_mpv == null) { return; }
         if (type == "audio") { _mpv.SelectAudio(id ?? 1); } else { _mpv.SelectSubtitle(id); }
         if (_source == null) { return; }
+        _tracksChosen = true;
 
         if (type == "audio")
         {
@@ -811,7 +891,7 @@ public partial class PlayerScreen : Screen
         if (_closing) { return; }
         _closing = true;
         _mpv?.Stop();
-        if (_item != null && _mediaSourceId != null && _loaded)
+        if (_item != null && _mediaSourceId != null && (_loaded || _resumeAt != null))
         {
             var report = Report(Jellyfin.I.ReportStoppedAsync, null);
             await Task.WhenAny(report, Task.Delay(3000));

@@ -14,6 +14,7 @@ public partial class HomeScreen : Screen
     private Card _bannerCard;
     private Label _status;
     private bool _loading;
+    private bool _failed;
 
     public override string Tab => "home";
     public override string Title => "Home";
@@ -76,14 +77,19 @@ public partial class HomeScreen : Screen
                 AddRow($"Latest in {latestViews[i].Name}", latest[i], CardShape.Poster, 220, false);
             }
             _page.Finish();
+            _failed = false;
 
             if (_page.Rows.Count == 0) { _page.ShowMessage("Nothing to show. Home sections can be turned on in Settings."); }
             else if (App.I.Current == this) { _page.Focus(focusRow, focusCard); }
         }
         catch (JellyfinException e)
         {
-            if (IsInstanceValid(this) && IsInstanceValid(_status)) { _status.Text = e.Message; }
-            App.I.Toast(e.Message);
+            if (!IsInstanceValid(this)) { return; }
+            if (IsInstanceValid(_status)) { _status.Text = e.Message; }
+            if (!_failed) { App.I.Toast(e.Message); }
+            _failed = true;
+            // Rows that are already up stay as they are. An empty page keeps trying.
+            if (e.IsTemporary && _page.Rows.Count == 0) { Reconnect.Later(this, () => _ = LoadAsync()); }
         }
         finally { _loading = false; }
     }

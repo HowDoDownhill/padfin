@@ -39,6 +39,8 @@ public partial class LibraryScreen : Screen
     public static IEnumerable<string> SortNames => Sorts.Select(s => s.Label);
     private int _total = -1;
     private int _generation;
+    private bool _failed;
+    private bool _retrying;
 
     public override IEnumerable<(string, string)> Hints =>
         new[] { (Actions.Accept, "Select"), (Actions.X, "Sort"), (Actions.Y, "Search"), (Actions.Rb, "Hold: Genres"), (Actions.Back, "Back") };
@@ -109,6 +111,7 @@ public partial class LibraryScreen : Screen
             var sort = Sorts[_sort];
             var result = await Jellyfin.I.ItemsAsync(_parentId, _types, _recursive, sort.SortBy, sort.Descending, _grid.Cards.Count, PageSize, _genreId);
             if (!IsInstanceValid(this) || generation != _generation) { return; }
+            _failed = false;
             _total = result.TotalRecordCount;
             var wasEmpty = _grid.Cards.Count == 0;
             foreach (var item in result.Items)
@@ -123,10 +126,24 @@ public partial class LibraryScreen : Screen
         }
         catch (JellyfinException e)
         {
-            // Stops a caller that is waiting for more cards from asking again.
-            _total = _grid.Cards.Count;
-            App.I.Toast(e.Message);
+            if (!IsInstanceValid(this) || generation != _generation) { return; }
+            if (!_failed) { App.I.Toast(e.Message); }
+            _failed = true;
+            if (e.IsTemporary) { RetryLater(); }
+            else { _total = _grid.Cards.Count; } // The server refused, and asking again would not help.
         }
+    }
+
+    /// <summary>Asks for the missing page again after a wait, so a dropped connection never cuts a library short.</summary>
+    private void RetryLater()
+    {
+        if (_retrying) { return; }
+        _retrying = true;
+        Reconnect.Later(this, () =>
+        {
+            _retrying = false;
+            _ = LoadPageAsync();
+        });
     }
 
     /// <summary>LT and RT: the previous or next letter while sorted by name, a screenful otherwise.</summary>
@@ -145,7 +162,7 @@ public partial class LibraryScreen : Screen
         {
             if (direction < 0 || AllLoaded) { return; }
             await LoadPageAsync();
-            if (!IsInstanceValid(this) || generation != _generation || App.I.Current != this) { return; }
+            if (!IsInstanceValid(this) || generation != _generation || App.I.Current != this || _failed) { return; }
         }
     }
 
@@ -200,6 +217,7 @@ public partial class LibraryScreen : Screen
     private void Reload()
     {
         _generation++;
+        _failed = false;
         _load = null;
         _total = -1;
         _grid.Clear();

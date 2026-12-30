@@ -57,7 +57,7 @@ public partial class Card : FishUI.Card
         width = (int)(width * Config.I.CardScale); // The card size chosen in settings.
         // Settings can hide the text for a denser wall of artwork.
         Build(title, subtitle, shape, width, progress, badge, Config.I.CardTitles);
-        if (url != null) { ImageSource = async () => await ImageCache.I.GetAsync(url); }
+        if (url != null) { ImageSource = async () => await ImageCache.I.GetPatientlyAsync(url, () => IsInstanceValid(this) && IsInsideTree()); }
         if (!deferImage) { LoadImage(); }
     }
 

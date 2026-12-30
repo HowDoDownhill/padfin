@@ -16,6 +16,9 @@ namespace Padfin;
 public class JellyfinException : Exception
 {
     public HttpStatusCode? Status { get; }
+
+    /// <summary>True when the server could not be reached or is too busy, so the same call may work shortly.</summary>
+    public bool IsTemporary { get; init; }
     public JellyfinException(string message, HttpStatusCode? status = null) : base(message) { Status = status; }
 }
 
@@ -123,6 +126,13 @@ public partial class Jellyfin : Node
         Post<bool>($"/QuickConnect/Authorize?code={Uri.EscapeDataString(code)}&userId={UserId}", null);
 
     public Task<List<UserDto>> PublicUsersAsync() => Get<List<UserDto>>("/Users/Public");
+
+    /// <summary>True when the server answers. For waiting out a dropped connection.</summary>
+    public async Task<bool> IsReachableAsync()
+    {
+        try { return (await Get<PublicSystemInfo>("/System/Info/Public"))?.Id != null; }
+        catch (JellyfinException) { return false; }
+    }
 
     /// <summary>True when the saved token still works.</summary>
     public async Task<bool> ValidateSessionAsync()
@@ -470,7 +480,7 @@ public partial class Jellyfin : Node
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
             {
                 GD.Print($"{method} {path} failed: {e.GetType().Name}: {e.Message}");
-                throw new JellyfinException("Could not reach the server.");
+                throw new JellyfinException("Could not reach the server.") { IsTemporary = true };
             }
         }
 
@@ -484,7 +494,10 @@ public partial class Jellyfin : Node
             }
             if (!response.IsSuccessStatusCode)
             {
-                throw new JellyfinException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}.", response.StatusCode);
+                throw new JellyfinException($"The server answered {(int)response.StatusCode} {response.ReasonPhrase}.", response.StatusCode)
+                {
+                    IsTemporary = response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout,
+                };
             }
             var text = await response.Content.ReadAsStringAsync();
             if (string.IsNullOrWhiteSpace(text)) { return default; }

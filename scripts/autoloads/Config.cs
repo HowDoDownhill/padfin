@@ -16,9 +16,12 @@ public partial class Config : Node
     private string Path = "user://padfin.cfg";
     private readonly ConfigFile _file = new();
 
+    private const System.IO.UnixFileMode OwnerOnly = System.IO.UnixFileMode.UserRead | System.IO.UnixFileMode.UserWrite;
+    private static readonly (string Section, string Key)[] SecretKeys = { ("session", "token"), ("seerr", "secret"), ("accounts", "list") };
+
     public string Server { get => Get("session", "server", ""); set => Set("session", "server", value); }
     public string ServerName { get => Get("session", "server_name", ""); set => Set("session", "server_name", value); }
-    public string Token { get => Get("session", "token", ""); set => Set("session", "token", value); }
+    public string Token { get => GetSecret("session", "token"); set => SetSecret("session", "token", value); }
     public string UserId { get => Get("session", "user_id", ""); set => Set("session", "user_id", value); }
     public string UserName { get => Get("session", "user_name", ""); set => Set("session", "user_name", value); }
 
@@ -44,11 +47,11 @@ public partial class Config : Node
     public string InterfaceSize { get => Get("ui", "interface_size", "Auto"); set => Set("ui", "interface_size", value); }
     public bool UiSounds { get => Get("ui", "sounds", "true") == "true"; set => Set("ui", "sounds", value ? "true" : "false"); }
 
-    // Seerr connection. The secret is a password or an API key, stored in plain text like the Jellyfin token.
+    // Seerr connection. The secret is a password or an API key.
     public string SeerrUrl { get => Get("seerr", "url", ""); set => Set("seerr", "url", value); }
     public string SeerrAuth { get => Get("seerr", "auth", Seerr.AuthJellyfin); set => Set("seerr", "auth", value); }
     public string SeerrUser { get => Get("seerr", "user", ""); set => Set("seerr", "user", value); }
-    public string SeerrSecret { get => Get("seerr", "secret", ""); set => Set("seerr", "secret", value); }
+    public string SeerrSecret { get => GetSecret("seerr", "secret"); set => SetSecret("seerr", "secret", value); }
 
     /// <summary>mpv hwdec value. "auto-safe" uses the GPU decoder when mpv trusts it.</summary>
     public string HardwareDecoding { get => Get("playback", "hwdec", "auto-safe"); set => Set("playback", "hwdec", value); }
@@ -170,15 +173,15 @@ public partial class Config : Node
     /// <summary>"builtin" for Padfin's own on-screen keyboard, "device" for the one Steam shows.</summary>
     public string Keyboard { get => Get("ui", "keyboard", "builtin"); set => Set("ui", "keyboard", value); }
 
-    /// <summary>Every sign-in remembered on this device. Tokens are stored in plain text, like the active one.</summary>
+    /// <summary>Every sign-in remembered on this device. The whole list is stored as one secret.</summary>
     public List<Account> Accounts
     {
         get
         {
-            try { return JsonSerializer.Deserialize<List<Account>>(Get("accounts", "list", "[]")) ?? new List<Account>(); }
+            try { return JsonSerializer.Deserialize<List<Account>>(GetSecret("accounts", "list")) ?? new List<Account>(); }
             catch (JsonException) { return new List<Account>(); }
         }
-        private set => Set("accounts", "list", JsonSerializer.Serialize(value));
+        private set => SetSecret("accounts", "list", JsonSerializer.Serialize(value));
     }
 
     /// <summary>Writes the active sign-in and its Seerr connection into the saved list.</summary>
@@ -239,7 +242,31 @@ public partial class Config : Node
         var args = OS.GetCmdlineUserArgs();
         var index = Array.IndexOf(args, "--config");
         if (index >= 0 && index + 1 < args.Length) { Path = args[index + 1]; }
-        _file.Load(Path);
+        var error = _file.Load(Path);
+        var file = ProjectSettings.GlobalizePath(Path);
+        if (error != Error.Ok && System.IO.File.Exists(file))
+        {
+            // Saving replaces the file, so an unreadable one is set aside where it can still be looked at.
+            GD.PrintErr($"The settings file could not be read ({error}).");
+            try { System.IO.File.Copy(file, file + ".damaged", true); }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { }
+        }
+        SecureOldSignIns(file);
+    }
+
+    /// <summary>Protects sign-ins written by a version that stored them in plain text.</summary>
+    private void SecureOldSignIns(string file)
+    {
+        var changed = false;
+        foreach (var (section, key) in SecretKeys)
+        {
+            var stored = Get(section, key, "");
+            if (stored == "" || !Secrets.Available || Secrets.IsProtected(stored)) { continue; }
+            _file.SetValue(section, key, Secrets.Protect(stored));
+            changed = true;
+        }
+        if (!OperatingSystem.IsWindows() && System.IO.File.Exists(file) && System.IO.File.GetUnixFileMode(file) != OwnerOnly) { changed = true; }
+        if (changed) { Save(); }
     }
 
     public void ClearSession()
@@ -252,6 +279,9 @@ public partial class Config : Node
     private string Get(string section, string key, string fallback) =>
         _file.GetValue(section, key, fallback).AsString();
 
+    private string GetSecret(string section, string key) => Secrets.Reveal(Get(section, key, ""));
+    private void SetSecret(string section, string key, string value) => Set(section, key, Secrets.Protect(value));
+
     private bool GetBool(string section, string key, bool fallback) => Get(section, key, fallback ? "true" : "false") == "true";
     private void SetBool(string section, string key, bool value) => Set(section, key, value ? "true" : "false");
     private int GetInt(string section, string key, int fallback) => int.TryParse(Get(section, key, ""), out var value) ? value : fallback;
@@ -260,6 +290,29 @@ public partial class Config : Node
     private void Set(string section, string key, string value)
     {
         _file.SetValue(section, key, value);
-        _file.Save(Path);
+        Save();
+    }
+
+    /// <summary>Writes a new file and swaps it in, so a crash or power cut leaves the old settings or the new ones, whole.</summary>
+    private void Save()
+    {
+        var file = ProjectSettings.GlobalizePath(Path);
+        var part = file + ".part";
+        try
+        {
+            var options = new System.IO.FileStreamOptions { Mode = System.IO.FileMode.Create, Access = System.IO.FileAccess.Write };
+            if (!OperatingSystem.IsWindows()) { options.UnixCreateMode = OwnerOnly; }
+            using (var stream = new System.IO.FileStream(part, options))
+            {
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(_file.EncodeToText()));
+                stream.Flush(true);
+            }
+            System.IO.File.Move(part, file, true);
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+        {
+            GD.PrintErr("Settings could not be swapped in, so they are written directly: ", e.Message);
+            _file.Save(Path);
+        }
     }
 }

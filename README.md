@@ -53,6 +53,7 @@ frosted panels, gliding selection highlight, controller glyphs and interface sou
     last seconds, and automatic next episode.
   - Quality and speed can be changed while playing. Titles with several versions offer a choice.
   - Resume, progress and pause reporting, and a clean stop when the window is closed mid-video.
+  - When the connection drops, playback waits for the server and picks up where it stopped.
 
 ## Controls
 
@@ -96,6 +97,9 @@ a Steam Deck or with hardware decoding.
 
 Padfin checks GitHub for a newer version when it starts and offers to install it. It downloads the
 build, swaps it in and restarts. **Settings > System > Padfin** checks at any time.
+
+Every download is checked against the checksum GitHub publishes. If the new files cannot be copied
+in, the previous version is put back and Padfin says so at the next start.
 
 **Settings > System > Test builds** chooses whether early builds are offered. It is on by default
 while Padfin has only test builds. If an update goes wrong, `update.log` in Padfin's data folder
@@ -165,7 +169,8 @@ Pass these after `--` on the Godot command line.
 | `addons/controller_icons` | Controller glyphs (C# port of rsubtil's Controller Icons) |
 
 Settings, your Jellyfin token and your Seerr sign-in are stored in Godot's user data folder as
-`padfin.cfg`. They are in plain text, so keep that file private.
+`padfin.cfg`. On Windows the sign-ins are encrypted for your Windows account. On Linux they are in
+plain text in a file only your user can read, so keep it private.
 
 ## Licence
 

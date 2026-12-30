@@ -22,6 +22,7 @@ public partial class DetailsScreen : Screen
     private string _seasonId;
     private BaseItem _playTarget;
     private bool _built;
+    private bool _failed;
     private string _versionId;
 
     public override IEnumerable<(string, string)> Hints => new[] { (Actions.Accept, "Select"), (Actions.Back, "Back") };
@@ -131,12 +132,20 @@ public partial class DetailsScreen : Screen
 
             if (_item.Type == "Series")
             {
-                if (!_built) { BuildSeasons(); }
+                if (_seasonBar == null) { BuildSeasons(); }
                 await LoadEpisodesAsync(first);
             }
             _built = true;
+            _failed = false;
         }
-        catch (JellyfinException e) { App.I.Toast(e.Message); }
+        catch (JellyfinException e)
+        {
+            if (!IsInstanceValid(this)) { return; }
+            if (!_failed) { App.I.Toast(e.Message); }
+            _failed = true;
+            // A page that never finished loading keeps trying. Focus stays put if its buttons are already up.
+            if (e.IsTemporary && !_built) { Reconnect.Later(this, () => _ = LoadAsync(first && _buttons == null)); }
+        }
     }
 
     private int FocusedButtonIndex()
@@ -303,7 +312,21 @@ public partial class DetailsScreen : Screen
         if (seasonId == _seasonId) { return; }
         _seasonId = seasonId;
         MarkSeason();
-        _ = LoadEpisodesAsync(false);
+        _ = ShowSeasonAsync(seasonId);
+    }
+
+    private async Task ShowSeasonAsync(string seasonId)
+    {
+        try { await LoadEpisodesAsync(false); }
+        catch (JellyfinException e)
+        {
+            if (!IsInstanceValid(this) || seasonId != _seasonId) { return; }
+            if (!_failed) { App.I.Toast(e.Message); }
+            _failed = e.IsTemporary;
+            if (e.IsTemporary) { Reconnect.Later(this, () => { if (seasonId == _seasonId) { _ = ShowSeasonAsync(seasonId); } }); }
+            return;
+        }
+        _failed = false;
     }
 
     private async Task LoadEpisodesAsync(bool first)

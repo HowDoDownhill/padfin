@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,6 +28,9 @@ public partial class Updater : Node
     private const string RepoOwner = "HowDoDownhill";
     private const string RepoName = "padfin";
     private const int BufferBytes = 1024 * 1024;
+    private const string DigestPrefix = "sha256:";
+    // A download that delivers nothing for this long has stalled.
+    private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(45);
 
     /// <summary>Points the updater at another server in place of GitHub's API, for testing.</summary>
     private const string ApiOverrideVariable = "PADFIN_UPDATE_API";
@@ -41,6 +45,8 @@ public partial class Updater : Node
     private static string WorkDirectory => Path.Combine(OS.GetUserDataDir(), "update");
     private static string ZipPath => Path.Combine(WorkDirectory, "update.zip");
     private static string StagingPath => Path.Combine(WorkDirectory, "staging");
+    private static string BackupPath => Path.Combine(WorkDirectory, "previous");
+    private static string FailedPath => Path.Combine(WorkDirectory, "update.failed");
 
     /// <summary>Windows and Linux builds update themselves. A run from the editor has nothing to replace.</summary>
     public static bool IsSupported => !OS.HasFeature("editor") && (OperatingSystem.IsWindows() || OperatingSystem.IsLinux());
@@ -61,7 +67,7 @@ public partial class Updater : Node
         public string Notes;
         public bool Prerelease;
         public bool Draft;
-        public List<(string Name, string Url)> Assets = new();
+        public List<(string Name, string Url, string Digest, long Size)> Assets = new();
     }
 
     /// <summary>The update to offer, or null when the installed build is current or GitHub cannot be reached.</summary>
@@ -84,7 +90,7 @@ public partial class Updater : Node
                 return new UpdateOffer(release.Tag, release.Notes ?? "", true);
             }
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException)
         {
             GD.Print("[Update] could not check for updates: ", e.Message);
         }
@@ -112,7 +118,11 @@ public partial class Updater : Node
         {
             foreach (var asset in assets.EnumerateArray())
             {
-                release.Assets.Add((asset.GetProperty("name").GetString(), asset.GetProperty("browser_download_url").GetString()));
+                release.Assets.Add((
+                    asset.GetProperty("name").GetString(),
+                    asset.GetProperty("browser_download_url").GetString(),
+                    asset.TryGetProperty("digest", out var digest) ? digest.GetString() : null,
+                    asset.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) ? bytes : 0));
             }
         }
         return release;
@@ -172,21 +182,36 @@ public partial class Updater : Node
             }
 
             Directory.CreateDirectory(WorkDirectory);
-            using (var response = await _http.GetAsync(asset.Value.Url, HttpCompletionOption.ResponseHeadersRead))
+            long done = 0;
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using (var stall = new CancellationTokenSource(StallLimit))
+            using (var response = await _http.GetAsync(asset.Value.Url, HttpCompletionOption.ResponseHeadersRead, stall.Token))
             {
                 response.EnsureSuccessStatusCode();
                 var total = response.Content.Headers.ContentLength ?? 0;
                 await using var source = await response.Content.ReadAsStreamAsync();
                 await using var file = new FileStream(ZipPath, FileMode.Create, System.IO.FileAccess.Write, FileShare.None, BufferBytes, true);
                 var buffer = new byte[BufferBytes];
-                long done = 0;
                 int read;
-                while ((read = await source.ReadAsync(buffer)) > 0)
+                while ((read = await source.ReadAsync(buffer, stall.Token)) > 0)
                 {
+                    stall.CancelAfter(StallLimit);
+                    hash.AppendData(buffer, 0, read);
                     await file.WriteAsync(buffer.AsMemory(0, read));
                     done += read;
                     if (total > 0) { progress?.Invoke((float)done / total); }
                 }
+            }
+
+            // GitHub publishes the size and checksum of every file. A download that differs is thrown away.
+            var actual = DigestPrefix + Convert.ToHexString(hash.GetHashAndReset());
+            var expected = asset.Value.Digest;
+            var sizeWrong = asset.Value.Size > 0 && done != asset.Value.Size;
+            if (sizeWrong || string.IsNullOrEmpty(expected) || !expected.Equals(actual, StringComparison.OrdinalIgnoreCase))
+            {
+                GD.PrintErr($"[Update] the download does not match GitHub's checksum: {done} of {asset.Value.Size} bytes, {actual}, expected {expected ?? "none given"}.");
+                File.Delete(ZipPath);
+                return false;
             }
 
             // Unpacked here, in the app, so applying it needs no unzip tool on the machine.
@@ -202,9 +227,10 @@ public partial class Updater : Node
                 GD.PrintErr("[Update] the downloaded build does not contain the app's executable.");
                 return false;
             }
+            await Task.Run(BackUpCurrentBuild);
             return true;
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             GD.PrintErr("[Update] download failed: ", e.Message);
             return false;
@@ -212,9 +238,45 @@ public partial class Updater : Node
     }
 
     /// <summary>
+    /// Copies the files the update will replace, so a swap that fails half way can be undone. Only
+    /// those files: the app may share its folder with other things.
+    /// </summary>
+    private static void BackUpCurrentBuild()
+    {
+        if (Directory.Exists(BackupPath)) { Directory.Delete(BackupPath, true); }
+        Directory.CreateDirectory(BackupPath);
+        var appDirectory = Path.GetDirectoryName(OS.GetExecutablePath());
+        foreach (var staged in Directory.EnumerateFiles(StagingPath, "*", SearchOption.AllDirectories))
+        {
+            var name = Path.GetRelativePath(StagingPath, staged);
+            var current = Path.Combine(appDirectory, name);
+            if (!File.Exists(current)) { continue; }
+            var copy = Path.Combine(BackupPath, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(copy));
+            File.Copy(current, copy, true);
+        }
+    }
+
+    /// <summary>True once after an update that could not be copied in. The version from before is back in place.</summary>
+    public bool TakeFailedUpdate()
+    {
+        try
+        {
+            if (!File.Exists(FailedPath)) { return false; }
+            File.Delete(FailedPath);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>A path as one single-quoted word in a shell script.</summary>
+    private static string Shell(string path) => "'" + path.Replace("'", "'\\''") + "'";
+
+    /// <summary>
     /// Starts a small script that waits for this copy to exit, copies the new build over the app
     /// folder and starts it again, then quits. A running executable cannot overwrite itself.
-    /// The script leaves update.log beside the downloaded build, for when a copy goes wrong.
+    /// When the copy goes wrong it puts the previous files back and leaves a note for the next start.
+    /// It writes update.log beside the downloaded build.
     /// </summary>
     public void ApplyAndRestart()
     {
@@ -237,27 +299,46 @@ public partial class Updater : Node
             // wait: it refuses to run without a console, and the script runs hidden. Robocopy
             // retries files that are still locked, and reports success with an exit code below 8.
             var script = Path.Combine(WorkDirectory, "update.bat");
+            // Paths reach the script as environment variables, so it holds plain ASCII only. cmd misreads
+            // a script with accented letters in it, and a percent sign in a path needs no escaping.
             File.WriteAllText(script, $@"@echo off
+set sys=%SystemRoot%\System32
 set tries=0
 :wait
-tasklist /FI ""PID eq {processId}"" 2>nul | find ""{processId}"" >nul
+""%sys%\tasklist.exe"" /FI ""PID eq {processId}"" 2>nul | ""%sys%\find.exe"" ""{processId}"" >nul
 if errorlevel 1 goto copy
 set /a tries+=1
 if %tries% geq 60 goto copy
-ping -n 2 127.0.0.1 >nul
+""%sys%\ping.exe"" -n 2 127.0.0.1 >nul
 goto wait
 :copy
-robocopy ""{StagingPath}"" ""{appDirectory}"" /E /R:10 /W:1 /NFL /NDL /NJH /NJS > ""{log}"" 2>&1
-if errorlevel 8 (echo The update could not be copied in. >> ""{log}"") else (rmdir /S /Q ""{StagingPath}"")
-start """" ""{steamUrl ?? appPath}""
+""%sys%\robocopy.exe"" ""%PADFIN_NEW%"" ""%PADFIN_APP%"" /E /R:10 /W:1 /NFL /NDL /NJH /NJS > ""%PADFIN_LOG%"" 2>&1
+if errorlevel 8 goto undo
+rmdir /S /Q ""%PADFIN_NEW%""
+rmdir /S /Q ""%PADFIN_OLD%""
+goto run
+:undo
+echo The update could not be copied in. Putting the previous version back. >> ""%PADFIN_LOG%""
+echo failed > ""%PADFIN_FAILED%""
+""%sys%\robocopy.exe"" ""%PADFIN_OLD%"" ""%PADFIN_APP%"" /E /IS /R:10 /W:1 /NFL /NDL /NJH /NJS >> ""%PADFIN_LOG%"" 2>&1
+:run
+start """" ""%PADFIN_START%""
 del ""%~f0""
 ");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            var start = new System.Diagnostics.ProcessStartInfo
             {
-                FileName = script,
-                UseShellExecute = true,
-                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
-            });
+                FileName = Path.Combine(System.Environment.SystemDirectory, "cmd.exe"),
+                Arguments = $"/d /c \"\"{Path.GetFullPath(script)}\"\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            start.Environment["PADFIN_NEW"] = Path.GetFullPath(StagingPath);
+            start.Environment["PADFIN_OLD"] = Path.GetFullPath(BackupPath);
+            start.Environment["PADFIN_APP"] = Path.GetFullPath(appDirectory);
+            start.Environment["PADFIN_LOG"] = Path.GetFullPath(log);
+            start.Environment["PADFIN_FAILED"] = Path.GetFullPath(FailedPath);
+            start.Environment["PADFIN_START"] = steamUrl ?? Path.GetFullPath(appPath);
+            System.Diagnostics.Process.Start(start);
         }
         else
         {
@@ -266,15 +347,17 @@ del ""%~f0""
             {
                 "#!/bin/bash",
                 $"for i in $(seq 1 120); do kill -0 {processId} 2>/dev/null || break; sleep 0.5; done",
-                $"if cp -rf '{StagingPath}/.' '{appDirectory}/' > '{log}' 2>&1; then rm -rf '{StagingPath}'; fi",
-                steamUrl != null ? $"xdg-open '{steamUrl}'" : $"chmod +x '{appPath}'; '{appPath}' &",
+                $"if cp -rf --remove-destination {Shell(StagingPath + "/.")} {Shell(appDirectory + "/")} > {Shell(log)} 2>&1; then rm -rf {Shell(StagingPath)} {Shell(BackupPath)}",
+                $"else echo failed > {Shell(FailedPath)}; cp -rf --remove-destination {Shell(BackupPath + "/.")} {Shell(appDirectory + "/")} >> {Shell(log)} 2>&1; fi",
+                $"chmod +x {Shell(appPath)}",
+                steamUrl != null ? $"xdg-open '{steamUrl}'" : $"{Shell(appPath)} &",
                 "rm -f \"$0\"",
             };
             File.WriteAllText(script, string.Join('\n', lines) + "\n");
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
                 FileName = "/bin/bash",
-                Arguments = $"-c \"chmod +x '{script}' && '{script}' &\"",
+                ArgumentList = { "-c", "nohup /bin/bash \"$0\" >/dev/null 2>&1 &", script },
                 UseShellExecute = false,
             });
         }
