@@ -246,15 +246,31 @@ public partial class Updater : Node
         if (Directory.Exists(BackupPath)) { Directory.Delete(BackupPath, true); }
         Directory.CreateDirectory(BackupPath);
         var appDirectory = Path.GetDirectoryName(OS.GetExecutablePath());
-        foreach (var staged in Directory.EnumerateFiles(StagingPath, "*", SearchOption.AllDirectories))
+        foreach (var staged in Directory.GetFiles(StagingPath, "*", SearchOption.AllDirectories))
         {
             var name = Path.GetRelativePath(StagingPath, staged);
             var current = Path.Combine(appDirectory, name);
             if (!File.Exists(current)) { continue; }
+
+            // An unchanged file is left out of the copy. padfin.console.exe stays locked while the
+            // script runs when Padfin was started through it, and would fail the whole update.
+            if (IsSameFile(staged, current))
+            {
+                File.Delete(staged);
+                continue;
+            }
             var copy = Path.Combine(BackupPath, name);
             Directory.CreateDirectory(Path.GetDirectoryName(copy));
             File.Copy(current, copy, true);
         }
+    }
+
+    private static bool IsSameFile(string first, string second)
+    {
+        if (new FileInfo(first).Length != new FileInfo(second).Length) { return false; }
+        using var a = File.OpenRead(first);
+        using var b = File.OpenRead(second);
+        return SHA256.HashData(a).AsSpan().SequenceEqual(SHA256.HashData(b));
     }
 
     /// <summary>True once after an update that could not be copied in. The version from before is back in place.</summary>
